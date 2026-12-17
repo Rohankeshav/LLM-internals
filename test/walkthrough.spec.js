@@ -1,0 +1,91 @@
+import { test, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', {name:'Tokenization'})).toBeVisible()
+})
+
+test('inspect a prompt from token lookup through decoding and undo', async ({page}) => {
+  const button = name => page.getByRole('button',{name})
+  const next = button('Next step')
+  const panel = page.getByRole('complementary')
+  await button('·capital ID 1').click()
+  await expect(panel).toContainText('" capital"')
+  await next.click()
+  await page.getByText('Show calculation').click()
+  await expect(page.locator('details')).toContainText('0.710 + 0.05 × 1 = 0.760')
+  await next.click()
+  await expect(panel).toContainText('66.4%')
+  await button('·of').click()
+  await expect(page.getByText('Masked',{exact:true})).toHaveCount(2)
+  await button('Layer 2').click()
+  await next.click()
+  await expect(panel).toContainText('0.3')
+  await expect(panel).toContainText('·of')
+  await next.click()
+  await expect(page.locator('.prediction').first()).toContainText('69.3%')
+  await page.getByRole('slider').press('End')
+  await expect(panel).toContainText('2.0')
+  await expect(page.locator('.prediction').first()).not.toContainText('69.3%')
+  await next.click()
+  await button('Generate “·Paris”').click()
+  await button('Tokens').click()
+  await expect(page.getByRole('group').getByRole('button')).toHaveCount(6)
+  await button('Generation').click()
+  await button('Generate “.”').click()
+  await button('Generate “<end>”').click()
+  await expect(panel).toContainText('Generation complete')
+  await expect(page.locator('.transcript')).toHaveText('The capital of France is Paris.<end>')
+  await button('Undo token').click()
+  await expect(button('Generate “<end>”')).toBeEnabled()
+  await page.getByLabel('Example prompt').selectOption('Japan')
+  await button('Generation').click()
+  await expect(button('Generate “·Tokyo”')).toBeEnabled()
+  await button('Reset walkthrough').click()
+  await expect(page.locator('.pass')).toContainText('Pass 01')
+  await expect(button('Back to previous step')).toBeDisabled()
+})
+
+test('walkthrough pauses on interaction, then plays until the end marker', async ({page}) => {
+  await page.clock.install()
+  const play = page.getByRole('button',{name:'Play walkthrough'})
+  await play.click()
+  await page.clock.runFor(5100)
+  await expect(page.locator('#stage-title')).toHaveText('Embeddings')
+  await page.getByRole('button',{name:'The',exact:true}).click()
+  await expect(play).toBeVisible()
+  await page.clock.runFor(5500)
+  await expect(page.locator('#stage-title')).toHaveText('Embeddings')
+  await play.click()
+  for (let i=0; i<7; i++) await page.clock.runFor(5100)
+  await expect(page.getByRole('heading',{name:'Generation complete'})).toBeVisible()
+  await expect(play).toBeVisible()
+})
+
+test('keyboard guide and responsive layout in both themes', async ({page}) => {
+  await page.getByRole('button',{name:'Guide'}).press('Enter')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button',{name:'Guide'})).toBeFocused()
+  for (const width of [1300,360]) {
+    await page.setViewportSize({width, height:800})
+    if (width === 360) await page.getByRole('button',{name:/dark theme/}).click()
+    const stages = page.getByRole('navigation').getByRole('button')
+    for (let i=0;i<6;i++) {
+      await stages.nth(i).press('Enter')
+      await expect(stages.nth(i)).toHaveAttribute('aria-current','step')
+      if (width === 360) {
+        await expect(page.locator('#stage-title')).toBeFocused()
+        await expect(page.locator('.intro')).toBeInViewport()
+        const small = await page.getByRole('button').evaluateAll(buttons =>
+          buttons.filter(b=>b.offsetHeight < 44 || b.offsetWidth < 44).map(b=>b.outerHTML))
+        expect(small).toEqual([])
+      }
+      if (i>0 && i<5) await page.getByText('Show calculation').click()
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width)
+      const {violations} = await new AxeBuilder({page}).analyze()
+      expect(violations.map(v=>[v.id,v.nodes.map(n=>[n.target,n.failureSummary])])).toEqual([])
+    }
+  }
+})
